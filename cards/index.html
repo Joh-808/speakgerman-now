@@ -1771,10 +1771,21 @@ function startSession(){
 }
 function tickTimer(){var el=document.getElementById("clock");if(el&&sess)el.textContent=clock(Date.now()-sess.t0);}
 function clock(ms){var s=Math.floor(ms/1000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");}
+function todaySet(){var k=dkey(now());if(!S.dayCards||S.dayCards.k!==k)S.dayCards={k:k,m:{},rev:0};return S.dayCards;}
+function dhash(s){var h=0;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h;}
+/* Due cards: repeats of cards already answered today come first (they cost no budget). Other due cards: cards in learning steps first, then overdue reviews in a mixed (per-day shuffled) order instead of strictly oldest first. */
+function pickDue(){var ts=todaySet(),k=ts.k,due=dueList(),rep=null,fr=[];
+  due.forEach(function(c){if(ts.m[c.n]){if(!rep)rep=c;}else fr.push(c);});
+  var ln=fr.filter(function(c){return S.cards[c.n].st==="learn";}),rv=fr.filter(function(c){return S.cards[c.n].st!=="learn";});
+  rv.sort(function(a,b){return dhash(k+a.n)-dhash(k+b.n);});
+  var order=ln.concat(rv);return {rep:rep,fresh:order[0]||null,nFresh:order.length};}
 function pickNext(){
-  var t=now(),due=dueList();
-  if(due.length){sess.cur={c:due[0],kind:"rev"};}
-  else if(newToday()<S.set.goal&&nextNewIdx()>=0){sess.cur={c:CARDS[nextNewIdx()],kind:"new"};}
+  var t=now(),pk=pickDue(),ts=todaySet(),goal=S.set.goal,canNew=newToday()<goal&&nextNewIdx()>=0;
+  // Repeats of cards answered today first. Then old reviews and new cards alternate, with old reviews capped at the new-card goal per day
+  // (catch-up limit after a gap); overdue reviews come in a mixed order instead of strictly oldest first.
+  if(pk.rep){sess.cur={c:pk.rep,kind:"rev"};}
+  else if(pk.fresh&&(!canNew||(ts.rev<goal&&ts.rev<=newToday()))){sess.cur={c:pk.fresh,kind:"rev"};}
+  else if(canNew){sess.cur={c:CARDS[nextNewIdx()],kind:"new"};}
   else{
     var pend=CARDS.filter(function(c){var s=S.cards[c.n];return s&&s.st==="learn"&&sess.touched[c.n]&&s.due<=t+30*MIN;}).sort(function(a,b){return S.cards[a.n].due-S.cards[b.n].due;});
     sess.cur=pend.length?{c:pend[0],kind:"rev"}:null;
@@ -1815,7 +1826,8 @@ function answer(good){
   if(good&&s.st==="learn"&&n.st==="review"){n.learnedAt=now();}
   if(s.learnedAt&&!n.learnedAt)n.learnedAt=s.learnedAt;
   S.cards[c.n]=n;
-  if(isNew){S.dayNew[dkey(now())]=newToday()+1;sess.newDone++;}else sess.rev++;
+  var tset=todaySet(),firstToday=!tset.m[c.n];tset.m[c.n]=1;
+  if(isNew){S.dayNew[dkey(now())]=newToday()+1;sess.newDone++;}else{sess.rev++;if(firstToday)tset.rev++;}
   if(good){sess.good++;if(sess.passed.indexOf(c.n)<0)sess.passed.push(c.n);}else sess.again++;
   sess.touched[c.n]=1;
   if(wasDue&&sess.cur.kind==="rev"){var k=dkey(now());var o=S.overdue[k]||{done:0};o.done++;S.overdue[k]=o;}

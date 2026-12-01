@@ -326,15 +326,25 @@ function validate(i){
 }
 function newToday(){return S.dayNew[dkey(now())]||0;}
 function doneToday(){return S.dayAns[dkey(now())]||0;}
+function todaySet(){var k=dkey(now());if(!S.dayCards||S.dayCards.k!==k)S.dayCards={k:k,m:{},rev:0};return S.dayCards;}
+function dhash(s){var h=0;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h;}
+/* Due cards: repeats of cards already answered today come first (they cost no budget). Other due cards: cards in learning steps first, then overdue reviews in a mixed (per-day shuffled) order instead of strictly oldest first. */
+function pickDue(){var ts=todaySet(),k=ts.k,due=dueList(),rep=null,fr=[];
+  due.forEach(function(c){if(ts.m[c.n]){if(!rep)rep=c;}else fr.push(c);});
+  var ln=fr.filter(function(c){return S.cards[c.n].st==="learn";}),rv=fr.filter(function(c){return S.cards[c.n].st!=="learn";});
+  rv.sort(function(a,b){return dhash(k+a.n)-dhash(k+b.n);});
+  var order=ln.concat(rv);return {rep:rep,fresh:order[0]||null,nFresh:order.length};}
 function pickCard(){
-  // N = cards per day the student chose (5, 15 or 30). Every answer (new, review or repeat) counts toward N.
-  // Due reviews come first, but at least 20% of the day is kept for new cards. How many new cards fit depends on the review queue.
-  var N=S.set.goal,counted=doneToday();
+  // N = distinct cards per day the student chose (5, 15 or 30). Only the first answer on a card counts toward N; repeats of the same card today are free.
+  // Repeats that are due come first. Then old reviews and new cards share the day: new cards get at least half of it (catch-up limit after a gap),
+  // and overdue reviews are served in a mixed order, not strictly oldest first.
+  var N=S.set.goal,counted=doneToday(),pk=pickDue();
+  if(pk.rep)return {c:pk.rep,kind:"rev"};
   if(counted>=N)return null;
-  var due=dueList(),nIdx=nextNewIdx(),newN=newToday(),revN=counted-newN,reserve=Math.max(1,Math.ceil(N*0.2)),canNew=nIdx>=0;
-  if(due.length&&(revN<N-reserve||!canNew||newN>=reserve))return {c:due[0],kind:"rev"};
+  var nIdx=nextNewIdx(),newN=newToday(),revN=counted-newN,canNew=nIdx>=0,reserve=canNew?Math.max(1,Math.ceil(N*0.5)):0;
+  if(pk.fresh&&(revN<N-reserve||!canNew||newN>=reserve))return {c:pk.fresh,kind:"rev"};
   if(canNew)return {c:CARDS[nIdx],kind:"new"};
-  if(due.length)return {c:due[0],kind:"rev"};
+  if(pk.fresh)return {c:pk.fresh,kind:"rev"};
   return null;
 }
 function nextNewIdx(){for(var i=0;i<CARDS.length;i++){if(!S.cards[CARDS[i].n])return i;}return -1;}
@@ -448,7 +458,7 @@ function answer(good){
   if(good&&s.st==="learn"&&n.st==="review"){n.learnedAt=now();}
   if(s.learnedAt&&!n.learnedAt)n.learnedAt=s.learnedAt;
   S.cards[c.n]=n;
-  var firstToday=true;S.dayAns[dkey(now())]=doneToday()+1;if(window.LK){LK.setProgress(doneToday(),S.set.goal);if(doneToday()>=S.set.goal)LK.markDone('cards');}
+  var tset=todaySet(),firstToday=!tset.m[c.n];tset.m[c.n]=1;if(firstToday)S.dayAns[dkey(now())]=doneToday()+1;if(window.LK){LK.setProgress(doneToday(),S.set.goal);if(doneToday()>=S.set.goal)LK.markDone('cards');}
   if(isNew){S.dayNew[dkey(now())]=newToday()+1;sess.newDone++;if(window.LK)LK.cardStat('n');}else{sess.rev++;if(firstToday&&window.LK)LK.cardStat('r');}
   if(window.LK)LK.cardStat(good?'gd':'ag');
   if(good){sess.good++;if(sess.passed.indexOf(c.n)<0)sess.passed.push(c.n);}else sess.again++;
